@@ -12,7 +12,7 @@
 [![arXiv](https://img.shields.io/badge/arXiv-RecBole-%23B21B1B)](https://arxiv.org/abs/2011.01731)
 
 
-[中文主页] | [文档] | [数据集] | [论文] | [博客] | [模型列表] | [English Version]
+[中文主页] | [文档] | [数据集] | [论文] | [博客] | [模型列表] | [English Version] | [BERT4Rec 复现笔记 · #1530](README.md#bert4rec-复现笔记)
 
 [中文主页]: https://recbole.io/cn
 [文档]: https://recbole.io/docs/

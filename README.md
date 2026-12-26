@@ -12,7 +12,7 @@
 [![arXiv](https://img.shields.io/badge/arXiv-RecBole-%23B21B1B)](https://arxiv.org/abs/2011.01731)
 
 
-[HomePage] | [Docs] | [Datasets] | [Paper] | [Blogs] | [Models] | [中文版]
+[HomePage] | [Docs] | [Datasets] | [Paper] | [Blogs] | [Models] | [中文版] | [BERT4Rec 复现笔记 · #1530](#bert4rec-复现笔记)
 
 [HomePage]: https://recbole.io/
 [Docs]: https://recbole.io/docs/
@@ -233,6 +233,33 @@ running parameters:
 
 More information about parameter tuning can be found in our [docs](https://recbole.io/docs/user_guide/usage/parameter_tuning.html).
 
+
+## BERT4Rec 复现笔记
+
+**为什么每次都遮住最后一项，指标就涨了？** [RecBole #1530](https://github.com/RUCAIBox/RecBole/issues/1530) 里，第一次修复同时改变了训练样本和末尾位置的训练机会。仅凭这次涨幅，无法判断两者各自贡献了多少。
+
+假设用户依次点击了 `A B C D E`，用 `[MASK]` 表示被遮住的物品。补全中间的 C 时，模型能看到后面的 D 和 E。预测下一次点击时，模型只能看到过去的行为。
+
+| 训练方式 | 模型看到的序列举例 | 要预测什么 |
+| --- | --- | --- |
+| 随机遮盖 | `A B [MASK] D E` | 根据左右两侧的行为补出 C |
+| 只遮末尾 | `A B C D [MASK]` | 根据完整历史 A 到 D 预测 E |
+| 随机遮盖并强制遮住末尾 | `A B [MASK] D [MASK]` | 同时预测 C 和 E，此时预测 E 也看不到 C |
+
+[原论文第 5 页](https://arxiv.org/pdf/1904.06690#page=5) 将前两类样本分开生成。[原版 MovieLens 1M 脚本](https://github.com/FeiSun/BERT4Rec/blob/615eaf2004abecda487a38d5b0c72f3dcfcae5b3/run_ml-1m.sh#L13) 设定 `dupe_factor=10`，每个序列窗口生成 [10 份随机遮盖样本，另加 1 份只遮末尾的样本](https://github.com/FeiSun/BERT4Rec/blob/615eaf2004abecda487a38d5b0c72f3dcfcae5b3/gen_data_fin.py#L275-L291)。
+
+### 两次修复改了什么
+
+1. **[#1522](https://github.com/RUCAIBox/RecBole/pull/1522) 强制遮住末尾。** 旧版只做随机遮盖。第一次修复采用表中第三种做法，指标明显上升。[复现研究作者指出](https://github.com/RUCAIBox/RecBole/issues/1530#issuecomment-1359018097)，这会把两种任务放进同一条样本，和原版有差异。
+2. **[#1639](https://github.com/RUCAIBox/RecBole/pull/1639) 对齐位置嵌入，分开两种遮盖策略。** 假设训练的最大长度是 5，旧版测试时在 `A B C D E` 后追加 `[MASK]`，预测 F 时会用到训练中没有学好的第 6 个位置。修复后，满长序列变成 `B C D E [MASK]`，从第 5 个位置预测 F。[维护者复查后报告](https://github.com/RUCAIBox/RecBole/issues/1530#issuecomment-1436925837)，修正位置后，即使不额外生成只遮末尾的样本，效果也不错。
+
+### 复现实验先查这三处
+
+- **位置。** 对照 [测试序列的构造](recbole/model/sequential_recommender/bert4rec.py#L109-L120) 和 [全量排序取向量的位置](recbole/model/sequential_recommender/bert4rec.py#L230-L242)，确认取到的是 `[MASK]` 所在位置。
+- **遮盖。** [默认配置](recbole/properties/model/BERT4Rec.yaml#L10-L13) 中，`ft_ratio=0.5` 表示每个批次有一半概率走只遮末尾的分支。`mask_ratio=0.2` 控制随机分支中每个有效物品被遮盖的概率。[分支选择代码](recbole/data/transform.py#L154-L174) 在遍历批内样本之前执行。把 `ft_ratio` 设为 0 后，随机遮盖仍可能选中最后一项。
+- **数据增强。** RecBole 默认把一条历史[展开成多个前缀](recbole/data/dataset/sequential_dataset.py#L77-L115)，会改变样本量和训练耗时。要单独控制这一步，可用 `benchmark_filename` 传入已划分、含历史序列的数据，参见[数据示例](https://github.com/RUCAIBox/RecBole/issues/1809#issuecomment-1675802504)和[配置示例](https://github.com/RUCAIBox/RecBole/issues/1824#issuecomment-1675796564)。
+
+**怎样验证末尾遮盖本身的收益？** 在位置已修复的同一版本上，固定数据划分、前缀生成方式、训练步数和评估候选集，只改变 `ft_ratio`，对比 0、约 0.091（原版 1/11 的比例）和 0.5。用相同的多组随机种子比较 NDCG@10 和 Recall@10。按批次抽取只能近似原版的样本比例。
 
 ## Time and Memory Costs
 We constructed preliminary experiments to test the time and memory cost on three different-sized datasets 
